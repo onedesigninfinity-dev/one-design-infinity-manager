@@ -89,33 +89,6 @@ function authForm(mode, error) {
     }
   };
 }
-function setupForm(email, error) {
-  showGate(
-    '<div class="odim-auth-brand">Activer le premier administrateur</div>' +
-    '<p class="odim-auth-sub">Le compte ' + String(email || "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])) + ' est connecté. Entrez le code de configuration initial pour créer le premier administrateur de l’imprimerie.</p>' +
-    '<form id="odimSetupForm"><label>Nom complet</label><input name="fullName" required><label>Code d’activation</label><input name="setupCode" type="password" autocomplete="one-time-code" required>' +
-    (error ? errorBox(error) : '') +
-    '<button class="odim-auth-primary" type="submit">Activer l’administration</button></form>' +
-    '<button class="odim-auth-link" id="odimLogoutSetup">Se déconnecter</button>'
-  );
-  document.getElementById("odimLogoutSetup").onclick = async () => { await authClient.signOut(); accessToken=null; authForm("signin"); };
-  document.getElementById("odimSetupForm").onsubmit = async event => {
-    event.preventDefault();
-    const form = new FormData(event.target);
-    try {
-      const response = await fetch("/api/setup/admin", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + accessToken },
-        body: JSON.stringify({ fullName: form.get("fullName"), setupCode: form.get("setupCode") })
-      });
-      const data = await readJsonResponse(response, "Activation administrateur");
-      if (!response.ok) throw new Error(data.error || "Activation impossible (HTTP " + response.status + ")");
-      await startApplication();
-    } catch (err) {
-      setupForm(email, err.message);
-    }
-  };
-}
 async function getToken() {
   const result = await authClient.getSession();
   if (result?.error) throw result.error;
@@ -145,7 +118,10 @@ async function checkSession() {
     if (!accessToken) { authForm("signin"); return; }
     const response = await fetch("/api/me", { credentials: "same-origin", cache: "no-store", headers: { "Authorization": "Bearer " + accessToken } });
     const data = await readJsonResponse(response, "Vérification de session");
-    if (response.status === 403 && data.needsSetup) { setupForm(data.email); return; }
+    if (response.status === 403 && data.needsSetup) {
+      authForm("signin", data.error || "Le compte administrateur initial ne peut pas être créé automatiquement. Contactez le responsable de l’application.");
+      return;
+    }
     if (!response.ok) throw new Error(data.error || "Accès impossible");
     await startApplication(data.user);
   } catch (err) {
