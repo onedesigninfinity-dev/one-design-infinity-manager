@@ -223,7 +223,7 @@ async function startApplication(user) {
   if(window.ODIM)window.ODIM.setDb({
     clients:snapshot.clients||[],orders:snapshot.orders||[],agents:snapshot.agents||[],
     stock:snapshot.stock||[],finance:snapshot.finance||[],suppliers:snapshot.suppliers||[],
-    quotes:snapshot.quotes||[],deliveries:snapshot.deliveries||[]
+    quotes:snapshot.quotes||[],deliveries:snapshot.deliveries||[],stockMovements:snapshot.stockMovements||[],productionTasks:snapshot.productionTasks||[]
   });
   syncEnabled=true;
   hideGate();
