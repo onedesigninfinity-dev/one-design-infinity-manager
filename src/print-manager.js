@@ -35,6 +35,27 @@ function hideGate() {
 function errorBox(message) {
   return '<div class="odim-auth-error">' + String(message || "Une erreur est survenue.").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])) + '</div>';
 }
+async function readJsonResponse(response, label = "Serveur") {
+  const raw = await response.text();
+  if (!raw.trim()) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    const contentType = response.headers.get("content-type") || "type inconnu";
+    const snippet = raw
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<[^>]*>/g, " ")
+      .replace(/&nbsp;/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 180);
+    let responsePath = "";
+    try { responsePath = response.url ? new URL(response.url).pathname : ""; } catch {}
+    const redirectInfo = response.redirected ? " (redirection détectée" + (responsePath ? " vers " + responsePath : "") + ")" : "";
+    throw new Error(label + " : réponse non JSON (HTTP " + response.status + ", " + contentType + ")" + redirectInfo + ". " + (snippet || "Réponse vide."));
+  }
+}
 function authForm(mode, error) {
   const signup = mode === "signup";
   showGate(
@@ -87,8 +108,8 @@ function setupForm(email, error) {
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + accessToken },
         body: JSON.stringify({ fullName: form.get("fullName"), setupCode: form.get("setupCode") })
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Activation impossible");
+      const data = await readJsonResponse(response, "Activation administrateur");
+      if (!response.ok) throw new Error(data.error || "Activation impossible (HTTP " + response.status + ")");
       await startApplication();
     } catch (err) {
       setupForm(email, err.message);
@@ -104,11 +125,13 @@ async function api(path, options = {}) {
   const token = await getToken();
   if (!token) throw new Error("Session expirée. Reconnectez-vous.");
   const response = await fetch(path, {
+    credentials: "same-origin",
+    cache: "no-store",
     method: options.method || "GET",
     headers: { "Authorization": "Bearer " + token, ...(options.body ? {"Content-Type":"application/json"} : {}) },
     body: options.body ? JSON.stringify(options.body) : undefined
   });
-  const data = await response.json().catch(() => ({}));
+  const data = await readJsonResponse(response, "API");
   if (!response.ok) {
     const error = new Error(data.error || "Erreur API");
     error.status = response.status;
@@ -120,8 +143,8 @@ async function checkSession() {
   try {
     accessToken = await getToken();
     if (!accessToken) { authForm("signin"); return; }
-    const response = await fetch("/api/me", { headers: { "Authorization": "Bearer " + accessToken } });
-    const data = await response.json();
+    const response = await fetch("/api/me", { credentials: "same-origin", cache: "no-store", headers: { "Authorization": "Bearer " + accessToken } });
+    const data = await readJsonResponse(response, "Vérification de session");
     if (response.status === 403 && data.needsSetup) { setupForm(data.email); return; }
     if (!response.ok) throw new Error(data.error || "Accès impossible");
     await startApplication(data.user);
