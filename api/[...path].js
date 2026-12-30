@@ -137,7 +137,7 @@ async function syncData(user, person, data) {
 export default async function handler(req,res) {
   const path=new URL(req.url,"https://odim.invalid").pathname.replace(/\/+$/,"");
   try {
-    if(req.method==="GET"&&path==="/api/health") return send(res,200,{ok:true,service:"ODIM API"});
+    if(req.method==="GET"&&path==="/api/health"){await pool.query("SELECT 1");return send(res,200,{ok:true,service:"ODIM API",database:"connected"});}
     if(req.method==="POST"&&path==="/api/setup/admin"){
       const person=await identity(req);if(!person)return send(res,401,{error:"Connexion requise"});
       const input=await body(req),provided=Buffer.from(String(input.setupCode||"")),expected=Buffer.from(String(process.env.APP_SETUP_CODE||""));
