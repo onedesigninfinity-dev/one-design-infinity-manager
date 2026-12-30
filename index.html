@@ -47,7 +47,7 @@ const seed={
  stock:[{id:1,name:"Bâche 440 g",category:"Bâche",qty:185,unit:"m²",min:30,cost:2.4,currency:"USD"},{id:2,name:"Vinyle adhésif",category:"Vinyle",qty:72,unit:"m²",min:25,cost:3.1,currency:"USD"},{id:3,name:"Encre noire",category:"Encre",qty:8,unit:"L",min:10,cost:18,currency:"USD"},{id:4,name:"Papier A4",category:"Papier",qty:24,unit:"ramettes",min:5,cost:5,currency:"USD"}],
  finance:[{id:1,type:"Recette",label:"Avance commande #1001",amount:100,currency:"USD",date:"2026-12-23"},{id:2,type:"Dépense",label:"Transport livraison",amount:25,currency:"USD",date:"2026-12-23"},{id:3,type:"Recette",label:"Paiement commande #1002",amount:95,currency:"USD",date:"2026-12-22"},{id:4,type:"Dépense",label:"Achat fournitures",amount:45000,currency:"CDF",date:"2026-12-22"}],
  suppliers:[{id:1,name:"Papeterie Centrale",phone:"+243 810 555 111",due:120,currency:"USD"},{id:2,name:"Print Supply Congo",phone:"+243 899 555 222",due:0,currency:"USD"}],
- quotes:[], deliveries:[]
+ quotes:[], deliveries:[], stockMovements:[], productionTasks:[]
 };
 let db=JSON.parse(localStorage.getItem("pmp_demo_db")||"null")||seed;
 let page="dashboard",viewCurrency="USD";
@@ -142,6 +142,95 @@ function openDelivery(){
 function updateDeliveryStatus(id,status){
  const d=(db.deliveries||[]).find(x=>Number(x.id)===Number(id));if(!d)return;d.status=status;
  if(status==="Livrée"){d.deliveredAt=new Date().toISOString();const o=db.orders.find(x=>Number(x.id)===Number(d.orderId));if(o)o.status="Livrée"}
+ save();render();
+}
+
+
+function openOrder(){
+ const clientOptions=db.clients.map(c=>'<option>'+safeText(c.name)+'</option>').join("");
+ modal("Nouvelle commande / fiche technique",
+ '<form id="orderForm"><div class="formgrid">'+
+ '<div class="field"><label>Client</label><select name="client" required>'+clientOptions+'</select></div>'+
+ '<div class="field"><label>Type de travail</label><input name="work" placeholder="Ex. Bâche publicitaire" required></div>'+
+ '<div class="field"><label>Dimensions / quantité</label><input name="qty" placeholder="Ex. 2 × 3 m" required></div>'+
+ '<div class="field"><label>Devise</label><select name="currency"><option>USD</option><option>CDF</option></select></div>'+
+ '<div class="field"><label>Montant total</label><input name="total" type="number" min="0" step=".01" required></div>'+
+ '<div class="field"><label>Avance reçue</label><input name="paid" type="number" min="0" step=".01" value="0"></div>'+
+ '<div class="field"><label>Date promise</label><input name="date" type="date" value="'+new Date().toISOString().slice(0,10)+'"></div>'+
+ '<div class="field"><label>Priorité</label><select name="priority"><option>Normale</option><option>Urgente</option><option>Très urgente</option></select></div>'+
+ '<div class="field"><label>Largeur (mm)</label><input name="widthMm" type="number" min="0" step=".1"></div>'+
+ '<div class="field"><label>Hauteur (mm)</label><input name="heightMm" type="number" min="0" step=".1"></div>'+
+ '<div class="field"><label>Support / matière</label><input name="material" placeholder="Bâche 440 g, vinyle, couché..."></div>'+
+ '<div class="field"><label>Finition</label><input name="finishing" placeholder="Lamination, œillets, reliure..."></div>'+
+ '<div class="field"><label>Mode couleur</label><select name="colorMode"><option>CMJN</option><option>RVB</option><option>Noir et blanc</option><option>Couleur spéciale</option></select></div>'+
+ '<div class="field"><label>Impression</label><select name="printSide"><option>Recto</option><option>Recto-verso</option></select></div>'+
+ '<div class="field"><label>Mode de livraison</label><select name="deliveryMethod"><option>Retrait atelier</option><option>Livraison client</option><option>Transporteur</option></select></div>'+
+ '<div class="field"><label>Statut initial</label><select name="status"><option>En attente</option><option>En conception</option><option>En impression</option></select></div>'+
+ '</div><div class="field"><label>Instructions de production</label><textarea name="productionNotes" rows="2" placeholder="Profil couleur, marges, coupe, quantité, contrôle qualité..."></textarea></div>'+
+ '<div class="actions"><button type="button" class="btn secondary" onclick="closeModal()">Annuler</button><button class="btn">Enregistrer la commande</button></div></form>');
+ document.getElementById("orderForm").onsubmit=e=>{
+  e.preventDefault();const f=new FormData(e.target),id=Date.now();
+  db.orders.push({id,orderNumber:"ODIM-"+String(id).slice(-8),client:f.get("client"),work:f.get("work"),qty:f.get("qty"),quantity:1,unit:"travail",currency:f.get("currency"),total:Number(f.get("total")),paid:Number(f.get("paid")),date:f.get("date"),status:f.get("status"),priority:f.get("priority"),widthMm:Number(f.get("widthMm"))||null,heightMm:Number(f.get("heightMm"))||null,material:f.get("material"),finishing:f.get("finishing"),colorMode:f.get("colorMode"),printSide:f.get("printSide"),deliveryMethod:f.get("deliveryMethod"),productionNotes:f.get("productionNotes")});
+  save();closeModal();setPage("orders");
+ };
+}
+function stock(){
+ const movementRows=(db.stockMovements||[]).slice().reverse().slice(0,30).map(m=>{
+  const item=db.stock.find(s=>Number(s.id)===Number(m.itemId));
+  return '<tr><td>'+safeText(m.date?new Date(m.date).toLocaleDateString("fr-FR"):"—")+'</td><td>'+safeText(item?.name||"Article")+'</td><td>'+badge(m.type)+'</td><td>'+Number(m.quantity)+' '+safeText(item?.unit||"")+'</td><td>'+safeText(m.reason||"—")+(m.orderId?" · Commande #"+Number(m.orderId):"")+'</td></tr>';
+ }).join("");
+ return head("Stocks & matériels","Suivez les matières premières, seuils d’alerte et mouvements traçables.","<button class='btn' onclick='openStockMove()'>＋ Mouvement de stock</button>")+
+ '<div class="cards">'+stat("Références",db.stock.length,"▦")+stat("Alertes",db.stock.filter(s=>s.qty<=s.min).length,"⚠")+stat("Mouvements",(db.stockMovements||[]).length,"⇅")+stat("Familles","Papier · Vinyle · Bâche","▤")+'</div>'+
+ '<div class="panel"><div class="toolbar"><input id="tableSearch" placeholder="Rechercher une matière..."><button class="btn secondary" onclick="exportCSV(\'stock\')">Exporter Excel (CSV)</button></div><div class="tablewrap"><table><thead><tr><th>Matière</th><th>Référence</th><th>Catégorie</th><th>Disponible</th><th>Seuil</th><th>Coût</th><th>État</th></tr></thead><tbody>'+
+ (db.stock.map(s=>'<tr><td><b>'+safeText(s.name)+'</b><div class="mini">'+safeText(s.location||"")+'</div></td><td>'+safeText(s.sku||"—")+'</td><td>'+safeText(s.category||"")+'</td><td>'+Number(s.qty)+' '+safeText(s.unit)+'</td><td>'+Number(s.min)+' '+safeText(s.unit)+'</td><td>'+fmt(s.cost,s.currency)+'/'+safeText(s.unit)+'</td><td>'+(s.qty<=s.min?badge("Stock faible"):badge("Disponible"))+'</td></tr>').join("")||'<tr><td colspan="7" class="muted">Aucune matière première enregistrée.</td></tr>')+
+ '</tbody></table></div></div><div class="panel"><div class="panelhead"><h3>Historique des mouvements</h3><span class="mini">Entrées, consommations et traçabilité</span></div><div class="tablewrap"><table><thead><tr><th>Date</th><th>Matière</th><th>Type</th><th>Quantité</th><th>Motif / référence</th></tr></thead><tbody>'+(movementRows||'<tr><td colspan="5" class="muted">Aucun mouvement enregistré.</td></tr>')+'</tbody></table></div></div>';
+}
+function openStockMove(){
+ if(!db.stock.length){alert("Ajoutez d’abord une référence matière première.");return}
+ const itemOptions=db.stock.map(s=>'<option value="'+Number(s.id)+'">'+safeText(s.name)+' — '+Number(s.qty)+' '+safeText(s.unit)+'</option>').join("");
+ const orderOptions=db.orders.map(o=>'<option value="'+Number(o.id)+'">#'+Number(o.id)+' · '+safeText(o.work)+'</option>').join("");
+ modal("Mouvement de stock",
+ '<form id="stockForm"><div class="field"><label>Matière première</label><select name="id">'+itemOptions+'</select></div><div class="formgrid"><div class="field"><label>Type de mouvement</label><select name="type"><option value="in">Entrée / réception</option><option value="out">Sortie / consommation</option><option value="adjust">Ajustement inventaire</option></select></div><div class="field"><label>Quantité</label><input name="qty" type="number" min=".001" step=".001" required></div></div><div class="field"><label>Commande liée (facultatif)</label><select name="orderId"><option value="">Aucune</option>'+orderOptions+'</select></div><div class="field"><label>Motif / bon de réception / poste</label><input name="reason" placeholder="Achat, presse, rebut, inventaire..." required></div><div class="actions"><button type="button" class="btn secondary" onclick="closeModal()">Annuler</button><button class="btn">Valider le mouvement</button></div></form>');
+ document.getElementById("stockForm").onsubmit=e=>{
+  e.preventDefault();const f=new FormData(e.target),item=db.stock.find(x=>Number(x.id)===Number(f.get("id"))),qty=Number(f.get("qty")),type=f.get("type");
+  if(type==="out"&&qty>item.qty){alert("Stock insuffisant.");return}
+  const movementType=type==="in"?"Entrée":type==="out"?"Sortie":"Ajustement";
+  item.qty=type==="in"?item.qty+qty:type==="out"?item.qty-qty:qty;
+  db.stockMovements=db.stockMovements||[];
+  db.stockMovements.push({id:Date.now(),itemId:item.id,type:movementType,quantity:qty,reason:f.get("reason"),orderId:Number(f.get("orderId"))||null,date:new Date().toISOString()});
+  save();closeModal();render();
+ };
+}
+function production(){
+ const active=db.orders.filter(o=>!["Livrée","Annulée"].includes(o.status));
+ const orderRows=active.map(o=>'<tr><td><b>#'+Number(o.id)+' · '+safeText(o.work)+'</b></td><td>'+safeText(o.client)+'</td><td>'+((o.widthMm||o.heightMm)?Number(o.widthMm||0)+' × '+Number(o.heightMm||0)+' mm · ':"")+safeText(o.material||"Support à définir")+'<div class="mini">'+safeText(o.finishing||"")+' · '+safeText(o.colorMode||"")+' · '+safeText(o.printSide||"")+'</div></td><td>'+badge(o.priority||"Normale")+'</td><td>'+safeText(o.date||"—")+'</td><td><select aria-label="Statut du travail" onchange="changeStatus('+Number(o.id)+',this.value)" style="padding:6px;border:1px solid var(--line);border-radius:7px">'+["En attente","En conception","En validation","En impression","En finition","Terminée"].map(s=>'<option '+(s===o.status?"selected":"")+'>'+s+'</option>').join("")+'</select></td></tr>').join("");
+ const taskRows=(db.productionTasks||[]).slice().sort((a,b)=>Number(b.id)-Number(a.id)).map(t=>{
+  const order=db.orders.find(o=>Number(o.id)===Number(t.orderId)),employee=db.agents.find(a=>Number(a.id)===Number(t.employeeId));
+  return '<tr><td>#'+Number(t.orderId)+' · '+safeText(order?.work||"Commande")+'</td><td><b>'+safeText(t.title)+'</b><div class="mini">'+safeText(t.instructions||"")+'</div></td><td>'+safeText(t.department||"—")+'</td><td>'+safeText(employee?.name||"Non affecté")+'</td><td>'+(t.estimatedMinutes?Number(t.estimatedMinutes)+" min":"—")+'</td><td>'+(t.actualMinutes?Number(t.actualMinutes)+" min":"—")+'</td><td><select aria-label="État opération" onchange="changeProductionTask('+Number(t.id)+',this.value)" style="padding:6px;border:1px solid var(--line);border-radius:7px">'+["En attente","En cours","Bloquée","Terminée"].map(s=>'<option '+(s===t.status?"selected":"")+'>'+s+'</option>').join("")+'</select></td></tr>';
+ }).join("");
+ return head("Atelier & production","Planifiez les opérations par poste, affectez les opérateurs et suivez les temps.","<button class='btn' onclick='openProductionTask()'>＋ Ajouter une opération</button>")+
+ '<div class="cards">'+stat("Commandes actives",active.length,"⚙")+stat("Opérations",(db.productionTasks||[]).length,"▤")+stat("En cours",(db.productionTasks||[]).filter(t=>t.status==="En cours").length,"↻")+stat("Terminées",(db.productionTasks||[]).filter(t=>t.status==="Terminée").length,"✓")+'</div>'+
+ '<div class="panel"><div class="panelhead"><h3>Ordres de fabrication</h3><span class="mini">Priorité · spécifications · échéance</span></div><div class="tablewrap"><table><thead><tr><th>Commande</th><th>Client</th><th>Spécifications</th><th>Priorité</th><th>Échéance</th><th>Avancement</th></tr></thead><tbody>'+(orderRows||'<tr><td colspan="6" class="muted">Aucun ordre de fabrication actif.</td></tr>')+'</tbody></table></div></div>'+
+ '<div class="panel"><div class="panelhead"><h3>Opérations de production</h3><span class="mini">Pré-presse · impression · finition · contrôle</span></div><div class="tablewrap"><table><thead><tr><th>Commande</th><th>Opération</th><th>Poste</th><th>Opérateur</th><th>Prévu</th><th>Réel</th><th>État</th></tr></thead><tbody>'+(taskRows||'<tr><td colspan="7" class="muted">Aucune opération planifiée. Ajoutez un poste de travail à une commande.</td></tr>')+'</tbody></table></div></div>';
+}
+function openProductionTask(){
+ const active=db.orders.filter(o=>!["Livrée","Annulée"].includes(o.status));
+ if(!active.length){alert("Créez une commande avant de planifier une opération.");setPage("orders");return}
+ const orderOptions=active.map(o=>'<option value="'+Number(o.id)+'">#'+Number(o.id)+' · '+safeText(o.work)+' · '+safeText(o.client)+'</option>').join("");
+ const employeeOptions=db.agents.map(a=>'<option value="'+Number(a.id)+'">'+safeText(a.name)+' · '+safeText(a.role)+'</option>').join("");
+ modal("Planifier une opération de production",
+ '<form id="productionTaskForm"><div class="field"><label>Ordre de fabrication</label><select name="orderId" required>'+orderOptions+'</select></div><div class="formgrid"><div class="field"><label>Opération</label><input name="title" placeholder="Ex. Impression grand format" required></div><div class="field"><label>Poste</label><select name="department"><option>Pré-presse / conception</option><option>Impression numérique</option><option>Grand format</option><option>Sérigraphie</option><option>Découpe / façonnage</option><option>Finition / reliure</option><option>Contrôle qualité</option><option>Conditionnement</option></select></div><div class="field"><label>Opérateur</label><select name="employeeId"><option value="">Non affecté</option>'+employeeOptions+'</select></div><div class="field"><label>Temps prévu (minutes)</label><input name="estimatedMinutes" type="number" min="1" step="1"></div></div><div class="field"><label>Instructions</label><textarea name="instructions" rows="3" placeholder="Machine, fichier, profil couleur, quantité, réglages..."></textarea></div><div class="actions"><button type="button" class="btn secondary" onclick="closeModal()">Annuler</button><button class="btn">Planifier l’opération</button></div></form>');
+ document.getElementById("productionTaskForm").onsubmit=e=>{
+  e.preventDefault();const f=new FormData(e.target),id=Date.now();
+  db.productionTasks=db.productionTasks||[];db.productionTasks.push({id,orderId:Number(f.get("orderId")),title:f.get("title"),department:f.get("department"),employeeId:Number(f.get("employeeId"))||null,estimatedMinutes:Number(f.get("estimatedMinutes"))||null,actualMinutes:null,instructions:f.get("instructions"),status:"En attente"});
+  save();closeModal();setPage("production");
+ };
+}
+function changeProductionTask(id,status){
+ const task=(db.productionTasks||[]).find(t=>Number(t.id)===Number(id));if(!task)return;
+ task.status=status;const now=new Date().toISOString();
+ if(status==="En cours"&&!task.startedAt)task.startedAt=now;
+ if(status==="Terminée"){task.completedAt=now;if(task.startedAt)task.actualMinutes=Math.max(1,Math.round((Date.now()-new Date(task.startedAt).getTime())/60000));}
  save();render();
 }
 
