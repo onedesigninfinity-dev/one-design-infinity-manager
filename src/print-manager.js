@@ -138,7 +138,8 @@ function addSessionControls(user) {
     document.body.appendChild(pill);
   }
   const name = user?.full_name || user?.email || "Utilisateur";
-  pill.innerHTML = '<span>' + String(name).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])) + ' · ' + String(user?.role || "staff") + '</span><button id="odimLogout">Quitter</button>';
+  pill.innerHTML = '<span>' + String(name).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])) + ' · ' + String(user?.role || "staff") + '</span>' + (["admin","manager"].includes(user?.role) ? '<button id="odimStaff">Accès équipe</button>' : '') + '<button id="odimLogout">Quitter</button>';
+  const staffButton=document.getElementById("odimStaff");if(staffButton)staffButton.onclick=openStaffPanel;
   document.getElementById("odimLogout").onclick = async () => {
     await authClient.signOut();
     accessToken=null;syncEnabled=false;
@@ -173,6 +174,45 @@ function queueSync() {
   if(syncTimer)window.clearTimeout(syncTimer);
   syncTimer=window.setTimeout(()=>{syncTimer=null;flushSync();},700);
 }
+
+async function openStaffPanel(message) {
+  let users=[];
+  try { const result=await api("/api/staff");users=result.users||[]; }
+  catch(err) { setSyncStatus(err.message,true);return; }
+  const panel=document.createElement("div");
+  panel.id="odimStaffPanel";
+  panel.style.cssText="position:fixed;inset:0;z-index:10000;background:#07142abf;display:flex;align-items:center;justify-content:center;padding:18px;font-family:system-ui";
+  const escape=value=>String(value??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+  const rows=users.map(u=>"<tr><td>"+escape(u.full_name)+"</td><td>"+escape(u.email)+"</td><td>"+escape(u.role)+"</td><td>"+(u.invitation_pending?"En attente de connexion":(u.is_active?"Actif":"Désactivé"))+"</td></tr>").join("");
+  panel.innerHTML="<div style='background:#fff;color:#17243a;border-radius:16px;width:min(760px,100%);max-height:90vh;overflow:auto;padding:22px;box-shadow:0 20px 70px #0005'>"+
+    "<div style='display:flex;justify-content:space-between;align-items:center;gap:12px'><h2 style='margin:0;font-size:18px'>Accès de l’équipe</h2><button id='odimStaffClose' style='border:0;background:#eef2f7;border-radius:8px;padding:8px 12px;cursor:pointer'>Fermer</button></div>"+
+    "<p style='color:#718096;font-size:13px'>Créez les accès à attribuer aux collaborateurs. Ils devront ensuite s’inscrire avec l’adresse e-mail indiquée.</p>"+
+    (message?"<p style='color:#176b48;background:#e8f7f0;padding:10px;border-radius:8px;font-size:13px'>"+escape(message)+"</p>":"")+
+    "<form id='odimStaffForm' style='display:grid;grid-template-columns:1fr 1fr;gap:10px'>"+
+    "<label style='font-size:12px'>Nom complet<input name='fullName' required style='display:block;width:100%;padding:10px;border:1px solid #dce4ef;border-radius:8px;margin-top:5px'></label>"+
+    "<label style='font-size:12px'>E-mail professionnel<input name='email' type='email' required style='display:block;width:100%;padding:10px;border:1px solid #dce4ef;border-radius:8px;margin-top:5px'></label>"+
+    "<label style='font-size:12px'>Rôle<select name='role' style='display:block;width:100%;padding:10px;border:1px solid #dce4ef;border-radius:8px;margin-top:5px'><option value='commercial'>Commercial</option><option value='designer'>Graphiste / Designer</option><option value='operator'>Opérateur / Imprimeur</option><option value='cashier'>Caissier</option><option value='stock_manager'>Magasinier</option><option value='manager'>Manager</option></select></label>"+
+    "<button type='submit' style='align-self:end;background:#2864c5;color:#fff;border:0;border-radius:8px;padding:11px;font-weight:700;cursor:pointer'>Préparer l’accès</button></form>"+
+    "<div id='odimStaffError' style='color:#b42318;font-size:13px;margin-top:8px'></div>"+
+    "<h3 style='font-size:14px;margin:22px 0 8px'>Comptes enregistrés</h3><div style='overflow:auto'><table style='border-collapse:collapse;width:100%;font-size:12px'><thead><tr><th style='text-align:left;padding:9px;border-bottom:1px solid #e4eaf3'>Nom</th><th style='text-align:left;padding:9px;border-bottom:1px solid #e4eaf3'>E-mail</th><th style='text-align:left;padding:9px;border-bottom:1px solid #e4eaf3'>Rôle</th><th style='text-align:left;padding:9px;border-bottom:1px solid #e4eaf3'>État</th></tr></thead><tbody>"+(rows||"<tr><td colspan='4' style='padding:12px;color:#718096'>Aucun compte supplémentaire.</td></tr>")+"</tbody></table></div></div>";
+  document.body.appendChild(panel);
+  document.getElementById("odimStaffClose").onclick=()=>panel.remove();
+  document.getElementById("odimStaffForm").onsubmit=async event=>{
+    event.preventDefault();
+    const form=new FormData(event.target);
+    const error=document.getElementById("odimStaffError");
+    const submit=event.target.querySelector("button[type=submit]");
+    submit.disabled=true;submit.textContent="Enregistrement...";
+    try {
+      const result=await api("/api/staff",{method:"POST",body:{fullName:form.get("fullName"),email:form.get("email"),role:form.get("role")}});
+      panel.remove();await openStaffPanel("Accès préparé pour "+result.user.email+". Le collaborateur peut maintenant s’inscrire avec cette adresse.");
+    } catch(err) {
+      error.textContent=err.message||"Impossible de préparer cet accès.";
+      submit.disabled=false;submit.textContent="Préparer l’accès";
+    }
+  };
+}
+
 async function startApplication(user) {
   if(!user) {
     const me=await api("/api/me");
