@@ -1,6 +1,6 @@
 import { Pool } from "pg";
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import { timingSafeEqual, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 if (!process.env.DATABASE_URL || !process.env.NEON_AUTH_BASE_URL || !process.env.NEON_AUTH_JWKS_URL) {
   throw new Error("Missing server environment variables");
@@ -32,6 +32,47 @@ async function identity(req) {
   if (!p.sub || !p.email) return null;
   return { id: String(p.sub), email: String(p.email).toLowerCase(), name: String(p.name || p.email) };
 }
+async function bootstrapFirstAdmin(person) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("LOCK TABLE public.app_users IN EXCLUSIVE MODE");
+    const appUsers = await client.query("SELECT count(*)::int AS count FROM public.app_users");
+    if (Number(appUsers.rows[0]?.count) !== 0) {
+      await client.query("COMMIT");
+      return false;
+    }
+
+    // Only the single, already-created Neon Auth account may claim the empty app.
+    // This prevents later public sign-ups from becoming administrators.
+    const authUsers = await client.query(
+      'SELECT id,email,name FROM neon_auth."user" ORDER BY "createdAt" LIMIT 2'
+    );
+    const first = authUsers.rows[0];
+    if (
+      authUsers.rows.length !== 1 ||
+      !first ||
+      String(first.id) !== person.id ||
+      String(first.email || "").toLowerCase() !== person.email
+    ) {
+      await client.query("COMMIT");
+      return false;
+    }
+
+    await client.query(
+      "INSERT INTO public.app_users(auth_user_id,email,full_name,role,is_active) VALUES($1,$2,$3,'admin',true)",
+      [person.id, person.email, String(first.name || person.name).slice(0, 200)]
+    );
+    await client.query("COMMIT");
+    return true;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function getUser(req) {
   const person = await identity(req);
   if (!person) return { status: 401, error: "Connexion requise" };
@@ -150,12 +191,10 @@ export default async function handler(req,res) {
   const path=new URL(req.url,"https://odim.invalid").pathname.replace(/\/+$/,"");
   try {
     if(req.method==="GET"&&path==="/api/health"){await pool.query("SELECT 1");return send(res,200,{ok:true,service:"ODIM API",database:"connected"});}
-    if(req.method==="POST"&&path==="/api/setup/admin"){
-      const person=await identity(req);if(!person)return send(res,401,{error:"Connexion requise"});
-      const input=await body(req),provided=Buffer.from(String(input.setupCode||"")),expected=Buffer.from(String(process.env.APP_SETUP_CODE||""));
-      if(!expected.length||provided.length!==expected.length||!timingSafeEqual(provided,expected))return send(res,403,{error:"Code d'activation invalide"});
-      const c=await pool.connect();
-      try{await c.query("BEGIN");await c.query("LOCK TABLE public.app_users IN EXCLUSIVE MODE");const count=await c.query("SELECT count(*)::int AS count FROM public.app_users");if(count.rows[0].count!==0){await c.query("ROLLBACK");return send(res,409,{error:"Le premier administrateur existe déjà"});}await c.query("INSERT INTO public.app_users(auth_user_id,email,full_name,role) VALUES($1,$2,$3,'admin')",[person.id,person.email,String(input.fullName||person.name).slice(0,200)]);await c.query("COMMIT");return send(res,201,{ok:true});}catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}
+    if(req.method==="GET"&&path==="/api/me"){
+      const person=await identity(req);
+      if(!person)return send(res,401,{error:"Connexion requise"});
+      await bootstrapFirstAdmin(person);
     }
     const access=await getUser(req);
     if(access.status)return send(res,access.status,{error:access.error,needsSetup:access.status===403,email:access.person?.email});
